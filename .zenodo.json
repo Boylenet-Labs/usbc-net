@@ -1,0 +1,42 @@
+{
+  "title": "Boylenet USB-C Net: High-Throughput Linux Kernel L3 Networking over USB-C xHCI Debug Capability (xhci_dbc) and Native XDP",
+  "upload_type": "software",
+  "publication_date": "2026-12-20",
+  "version": "1.0.0",
+  "access_right": "open",
+  "license": "gpl-2.0-only",
+  "creators": [
+    {
+      "name": "Boyle, Matthew",
+      "affiliation": "Boylenet Labs"
+    }
+  ],
+  "description": "In-kernel Linux L3 networking stack over USB-C xHCI Debug Capability (xhci_dbc), replacing /dev/ttyDBC0 and userspace usbfs bridges with coherent-DMA target/host net_device drivers (xhci-dbgnet and usb_dbc_net DKMS), CRC32C-protected v5 superframes with TSO, lockless SPSC completion rings, scatter-gather TX URBs, native XDP DEVMAP_HASH transit forwarding, kernel livepatch workaround, and reproducible bring-up scripts. Lab measurements on Intel 800-Series Arrow Lake PCH xHCI (8086:7f6e rev 10, DCCTRL.bMaxBurst=0 RO) through a Dell DA310 dock hub (1d5c:5500) improve 1-hop H->T from 925 Mbps to 2.223 Gbps, reach 3.424 Gbps T->H and 4.379 Gbps bidirectional with zero CRC errors, cut 64 B min RTT from 1.159 ms to 65 us, and sustain 28/28 OSPF Full and 28/28 BFD Up across a 10-node super-ring.",
+  "keywords": [
+    "Linux kernel",
+    "USB-C",
+    "xhci_dbc",
+    "XDP",
+    "eBPF",
+    "CRC32C",
+    "kernel driver",
+    "networking",
+    "OSPF",
+    "Boylenet Labs"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/Boylenet-Labs/usbc-net",
+      "relation": "isSupplementTo",
+      "scheme": "url",
+      "resource_type": "software"
+    },
+    {
+      "identifier": "https://bugzilla.kernel.org/show_bug.cgi?id=222348",
+      "relation": "references",
+      "scheme": "url",
+      "resource_type": "other"
+    }
+  ],
+  "notes": "Zenodo archival metadata for Boylenet-Labs/usbc-net release v1.0.0 (transferred and renamed from mcboyle/boylenet-usbc-net; includes PR #2 repository maturity pack from 76cc58f34418151e816e174eba5035c5f69b4c31 on top of bfcc548932133df282a2b79c759d3a24d2c917ff). Primary license is GPL-2.0-only; benchmarks/micro/crc32c_ring_bench.c is MIT-licensed (LICENSES/MIT.txt); driver/target/upstream/linux-7.0.0-48/drivers/usb/host/xhci-dbgcap.{c,h} retains verbatim Intel Corporation / Lu Baolu attribution. Note: pyproject.toml carries 0.1.0."
+}
