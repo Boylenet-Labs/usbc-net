@@ -10,8 +10,8 @@ Reproducible local verification (patch chain checks, C micro-bench selftest, pyt
 ## 1. Clone & Install Verification Tools
 
 ```bash
-git clone https://github.com/mcboyle/boylenet-usbc-net.git
-cd boylenet-usbc-net
+git clone https://github.com/Boylenet-Labs/usbc-net.git
+cd usbc-net
 python3 -m pip install pytest ruff
 ```
 

@@ -19,4 +19,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Standardized Boylenet project names in `README.md` (PR #1, `bfcc548`).
 - Added CI and GPL-2.0-only license badges and documentation navigation links in `README.md`.
 
-[Unreleased]: https://github.com/mcboyle/boylenet-usbc-net/compare/main...HEAD
+[Unreleased]: https://github.com/Boylenet-Labs/usbc-net/compare/main...HEAD

@@ -38,5 +38,5 @@
       "resource_type": "other"
     }
   ],
-  "notes": "Zenodo archival metadata for Boylenet-Labs/usbc-net release v1.0.0 (transferred and renamed from mcboyle/boylenet-usbc-net; includes PR #2 repository maturity pack from 76cc58f34418151e816e174eba5035c5f69b4c31 on top of bfcc548932133df282a2b79c759d3a24d2c917ff). Primary license is GPL-2.0-only; benchmarks/micro/crc32c_ring_bench.c is MIT-licensed (LICENSES/MIT.txt); driver/target/upstream/linux-7.0.0-48/drivers/usb/host/xhci-dbgcap.{c,h} retains verbatim Intel Corporation / Lu Baolu attribution. Note: pyproject.toml carries 0.1.0."
+  "notes": "Zenodo archival metadata for Boylenet-Labs/usbc-net release v1.0.0 (canonical repo https://github.com/Boylenet-Labs/usbc-net; includes PR #2 repository maturity pack from 76cc58f34418151e816e174eba5035c5f69b4c31 on top of bfcc548932133df282a2b79c759d3a24d2c917ff). Primary license is GPL-2.0-only; benchmarks/micro/crc32c_ring_bench.c is MIT-licensed (LICENSES/MIT.txt); driver/target/upstream/linux-7.0.0-48/drivers/usb/host/xhci-dbgcap.{c,h} retains verbatim Intel Corporation / Lu Baolu attribution. Note: pyproject.toml carries 0.1.0."
 }

@@ -1,6 +1,4 @@
 # Citation File Format (CFF) 1.2.0
-# After organization transfer, update repository-code and url to https://github.com/Boylenet-Labs/boylenet-usbc-net
-# Set `date-released` when tagging v0.1.0.
 cff-version: 1.2.0
 title: "Boylenet USB-C Net"
 message: "If you use Boylenet USB-C Net in research, benchmarks, or engineering work, please cite it using the metadata below."
@@ -9,8 +7,8 @@ authors:
   - family-names: Boyle
     given-names: Matthew
     affiliation: "Boylenet Labs"
-repository-code: "https://github.com/mcboyle/boylenet-usbc-net"
-url: "https://github.com/mcboyle/boylenet-usbc-net"
+repository-code: "https://github.com/Boylenet-Labs/usbc-net"
+url: "https://github.com/Boylenet-Labs/usbc-net"
 abstract: "High-throughput Linux kernel L3 networking over USB-C xHCI Debug Capability (xhci_dbc) with CRC32C-protected v5 superframes, TSO, native XDP DEVMAP_HASH forwarding, and reproducible bring-up benchmarks."
 keywords:
   - linux-kernel
@@ -22,4 +20,5 @@ keywords:
   - kernel-driver
   - networking
 license: GPL-2.0-only
-version: "0.1.0"
+version: "1.0.0"
+date-released: "2026-12-20"
