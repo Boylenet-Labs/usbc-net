@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=USB-C Ring Role-Aware Qdisc & P-Core IRQ/Bridge Affinity
+# order after both ring units (dbc-persist brings up the DbC link, mesh the bridges).
+# The script is idempotent and exits 0 when a role is absent at boot; bd-usbc-mesh's
+# ExecStartPost and usbc-link-watch re-apply once late bridges appear.
+After=network-online.target usbc-dbc-persist.service usbc-net.service
+Wants=usbc-net.service
+ConditionPathExists=/usr/local/sbin/usbc-qdisc-affinity.sh
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/usbc-qdisc-affinity.sh --apply
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# built-in AF_ALG hash + hardware Castagnoli CRC32C for
+# Intel Arrow Lake and OptiPlex kernel builds (eliminates the 438x software CRC32C gap).
+# Note: Linux 7.0 removed CONFIG_CRYPTO_CRC32C_INTEL upstream and folded the
+# x86 SSE4.2 3-way path (lib/crc/x86/crc32c-3way.S) into CONFIG_CRC32_ARCH +
+# CONFIG_CRC_OPTIMIZATIONS + CONFIG_CRYPTO_CRC32C.
+CONFIG_CRYPTO_USER_API=y
+CONFIG_CRYPTO_USER_API_HASH=y
+CONFIG_CRYPTO_CRC32C=y
+CONFIG_CRC32=y
+CONFIG_CRC32_ARCH=y
+CONFIG_CRC_OPTIMIZATIONS=y

@@ -1,0 +1,173 @@
+Module                  Size  Used by
+8021q                32768  0
+842_compress           24576  1 zram
+842_decompress         20480  1 zram
+acpi_pad              184320  0
+acpi_tad               20480  0
+acpi_thermal_rel       24576  1 int3400_thermal
+act_bpf                32768  0
+aesni_intel            98304  0
+aqc111                 36864  0
+auth_rpcgss           192512  4 rpcsec_gss_krb5
+autofs4                61440  2
+ax88179_178a           40960  0
+binfmt_misc            24576  1
+br_netfilter                32768  0
+bridge                32768  0
+cdc_acm                53248  2
+cdc_ether              28672  1 cdc_ncm
+cdc_ncm                57344  0
+cec                   106496  3 drm_display_helper,xe,i915
+cfg80211             1564672  0
+cls_bpf                32768  0
+cmdlinepart            16384  0
+coretemp               24576  0
+dcdbas                 24576  1 dell_smbios
+dell_pc                12288  0
+dell_rbu               24576  0
+dell_smbios            36864  2 dell_wmi,dell_pc
+dell_smm_hwmon         36864  0
+dell_wmi               28672  0
+dell_wmi_ddv           24576  0
+dell_wmi_descriptor    20480  2 dell_wmi,dell_smbios
+dell_wmi_sysman        49152  0
+dm_log                 20480  2 dm_region_hash,dm_mirror
+dm_mirror              32768  0
+dm_multipath           45056  0
+dm_region_hash         24576  1 dm_mirror
+dmi_sysfs              28672  0
+drm_buddy              28672  2 xe,i915
+drm_display_helper    307200  2 xe,i915
+drm_exec               12288  2 drm_gpuvm,xe
+drm_gpusvm_helper      61440  1 xe
+drm_gpuvm              57344  1 xe
+drm_suballoc_helper    24576  1 xe
+drm_ttm_helper         20480  1 xe
+dummy                32768  0
+e1000e                376832  0
+efi_pstore             12288  0
+firmware_attributes_class    12288  1 dell_wmi_sysman
+ghash_clmulni_intel    12288  0
+gpu_sched              69632  1 xe
+grace                  16384  1 lockd
+hkdf                   12288  1 nvme_auth
+i2c_algo_bit           16384  2 xe,i915
+i2c_i801               36864  0
+i2c_mux                20480  1 i2c_i801
+i2c_smbus              20480  1 i2c_i801
+i915                 5128192  3
+iTCO_wdt               16384  2
+ib_core               557056  0
+inet_diag              24576  3 tcp_diag,mptcp_diag,udp_diag
+int3400_thermal        24576  0
+int3403_thermal        16384  0
+int340x_thermal_zone    16384  2 int3403_thermal,processor_thermal_device
+intel_cstate           20480  0
+intel_hid              32768  0
+intel_pmc_bxt          16384  1 iTCO_wdt
+intel_pmc_core        151552  0
+intel_pmc_ssram_telemetry    16384  1 intel_pmc_core
+intel_powerclamp       28672  0
+intel_rapl_common      57344  2 intel_rapl_msr,processor_thermal_rapl
+intel_rapl_msr         20480  0
+intel_uncore_frequency    12288  0
+intel_uncore_frequency_common    20480  1 intel_uncore_frequency
+intel_vpu             335872  2
+intel_vsec             24576  3 intel_pmc_ssram_telemetry,pmt_telemetry,xe
+ip6_udp_tunnel         16384  1 wireguard
+irqbypass              16384  1 kvm
+iwlmvm                32768  0
+iwlwifi                32768  0
+kvm                  1536000  1 kvm_intel
+kvm_intel             552960  0
+libcurve25519          65536  1 wireguard
+lockd                 155648  1 nfs
+lz4_compress           24576  1 zram
+lz4hc_compress         20480  1 zram
+mac_hid                12288  0
+mei                   184320  3 mei_gsc_proxy,mei_me
+mei_gsc_proxy          16384  0
+mei_me                 61440  1
+mii                    20480  1 r8152
+mptcp_diag             16384  0
+msr                    12288  0
+mtd                   106496  4 spi_nor,cmdlinepart
+net1080                20480  0
+netconsole             45056  0
+netfs                 634880  1 nfs
+nf_conntrack                32768  0
+nf_nat                32768  0
+nf_tables             401408  0
+nfnetlink              20480  2 nf_tables
+nfs                   647168  3 nfsv4
+nfs_acl                12288  1 nfsd
+nfsd                 1077248  5
+nfsv4                1241088  1
+nft_chain_nat                32768  0
+nft_ct                32768  0
+nft_fib                32768  0
+nft_fib_inet                32768  0
+nft_fib_ipv4                32768  0
+nft_fib_ipv6                32768  0
+nft_masq                32768  0
+nft_nat                32768  0
+nft_reject                32768  0
+nft_reject_inet                32768  0
+nls_iso8859_1          12288  1
+nvme                   69632  3
+nvme_auth              28672  1 nvme_core
+nvme_core             245760  5 nvme,nvme_fabrics
+nvme_fabrics           36864  0
+nvme_keyring           20480  2 nvme_core,nvme_fabrics
+overlay               233472  0
+pinctrl_meteorlake     28672  0
+pinctrl_meteorpoint    24576  0
+platform_temperature_control    20480  1 processor_thermal_device
+plusb                  16384  0
+pmt_class              20480  2 pmt_telemetry,pmt_discovery
+pmt_discovery          24576  1 pmt_telemetry
+pmt_telemetry          16384  1 intel_pmc_core
+processor_thermal_device    24576  1 processor_thermal_device_pci
+processor_thermal_device_pci    16384  0
+processor_thermal_mbox    12288  4 processor_thermal_power_floor,processor_thermal_wt_req,processor_thermal_rfim,processor_thermal_wt_hint
+processor_thermal_power_floor    12288  2 processor_thermal_device_pci,processor_thermal_device
+processor_thermal_rapl    16384  1 processor_thermal_device
+processor_thermal_rfim    40960  1 processor_thermal_device
+processor_thermal_soc_slider    16384  1 processor_thermal_device
+processor_thermal_wt_hint    16384  2 processor_thermal_device_pci,processor_thermal_device
+processor_thermal_wt_req    12288  1 processor_thermal_device
+qrtr                   53248  2
+r8152                 143360  0
+rapl                   20480  0
+rc_core                81920  1 cec
+rpcsec_gss_krb5        36864  0
+sch_fq                 28672  5
+sch_fq_codel           28672  0
+sch_ingress                32768  0
+slip                   24576  0
+sparse_keymap          12288  2 intel_hid,dell_wmi
+spi_intel              36864  1 spi_intel_pci
+spi_intel_pci          12288  0
+spi_nor               180224  0
+sunrpc                860160  13 nfsv4,auth_rpcgss,lockd,rpcsec_gss_krb5,nfs
+tcp_bbr                24576  75
+tcp_diag               20480  0
+tls                32768  0
+ttm                   139264  3 drm_ttm_helper,xe,i915
+uas                32768  0
+udp_diag               12288  0
+udp_tunnel             36864  1 wireguard
+unix_diag              12288  0
+usb_debug              12288  0
+usb_storage                32768  0
+usbnet                 65536  6 plusb,cdc_ncm,net1080,aqc111,cdc_ether,ax88179_178a
+usbserial              73728  1 usb_debug
+veth                32768  0
+video                  81920  3 dell_wmi,xe,i915
+wireguard             114688  0
+wmi                    36864  8 dell_wmi_sysman,video,dell_wmi_ddv,dell_wmi,wmi_bmof,dell_smm_hwmon,dell_smbios,dell_wmi_descriptor
+wmi_bmof               12288  0
+x86_pkg_temp_thermal    20480  0
+xe                   4464640  0
+xfs                  2985984  1
+zram                   61440  1

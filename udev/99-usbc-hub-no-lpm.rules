@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Disable USB3 U1/U2 LPM and runtime autosuspend on 10G USB-C hubs & DbC targets.
+# Pure sysfs writes via helper only — NO reset, NO unbind, NO authorized=0 toggles (safe on live rings).
+# On kernel 7.x power/usb3_hardware_lpm_u1/u2 are read-only (0444); LPM is disabled through
+# the upstream port's usb3_lpm_permit via /usr/local/sbin/usbc-lpm-tune.sh.
+#
+# Covered devices:
+#   1d5c:5500  Dell DA310 Fresco Logic USB3.1 Gen2 hub (verified via live lsusb on Arrow Lake host)
+#   1d5c:5510  Dell DA310 Fresco Logic USB2.0 hub (verified via live lsusb on Arrow Lake host)
+#   413c:c010  Dell DA310 controller (verified via live lsusb on Arrow Lake host)
+#   1d6b:0010  Linux Foundation USB Debug Target DbC (verified via live lsusb on Arrow Lake host)
+#   0bda:8153  Realtek RTL8153 GbE inside DA310 (verified via live lsusb on Arrow Lake host)
+#   0bda:0420  Realtek RTS5420 10G USB3.2 Gen2 hub
+#   0bda:0411  Realtek RTS5411 USB3.x hub
+#   2109:0822  VIA Labs VL822 10G USB3.2 Gen2 hub
+#   2109:0820  VIA Labs VL820 10G USB3.2 Gen2 hub
+#   2109:0817  VIA Labs VL817 USB3.x hub
+#   050d:*     Belkin hubs (bDeviceClass==09; confirm Belkin AVC018 PID via lsusb on arrival)
+
+ACTION!="add|bind|change", GOTO="usbc_hub_lpm_end"
+SUBSYSTEM!="usb", GOTO="usbc_hub_lpm_end"
+ENV{DEVTYPE}!="usb_device", GOTO="usbc_hub_lpm_end"
+
+ATTR{idVendor}=="1d5c", ATTR{idProduct}=="5500", GOTO="usbc_hub_lpm_apply"
+ATTR{idVendor}=="1d5c", ATTR{idProduct}=="5510", GOTO="usbc_hub_lpm_apply"
+ATTR{idVendor}=="413c", ATTR{idProduct}=="c010", GOTO="usbc_hub_lpm_apply"
+ATTR{idVendor}=="1d6b", ATTR{idProduct}=="0010", GOTO="usbc_hub_lpm_apply"
+ATTR{idVendor}=="0bda", ATTR{idProduct}=="8153", GOTO="usbc_hub_lpm_apply"
+ATTR{idVendor}=="0bda", ATTR{idProduct}=="0420", GOTO="usbc_hub_lpm_apply"
+ATTR{idVendor}=="0bda", ATTR{idProduct}=="0411", GOTO="usbc_hub_lpm_apply"
+ATTR{idVendor}=="2109", ATTR{idProduct}=="0822", GOTO="usbc_hub_lpm_apply"
+ATTR{idVendor}=="2109", ATTR{idProduct}=="0820", GOTO="usbc_hub_lpm_apply"
+ATTR{idVendor}=="2109", ATTR{idProduct}=="0817", GOTO="usbc_hub_lpm_apply"
+ATTR{idVendor}=="050d", ATTR{bDeviceClass}=="09", GOTO="usbc_hub_lpm_apply"
+GOTO="usbc_hub_lpm_end"
+
+LABEL="usbc_hub_lpm_apply"
+TEST=="power/control", ATTR{power/control}="on"
+TEST=="/usr/local/sbin/usbc-lpm-tune.sh", RUN+="/usr/local/sbin/usbc-lpm-tune.sh --udev-dev %S%p"
+
+LABEL="usbc_hub_lpm_end"

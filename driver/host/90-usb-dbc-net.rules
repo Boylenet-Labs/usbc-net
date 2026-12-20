@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Preserve L3 MTU and txqueuelen on usb_dbc_net interfaces and isolate them
+# from NetworkManager / ModemManager and generic USB NIC MTU rules.
+SUBSYSTEM=="net", ACTION=="add|change", DRIVERS=="usb_dbc_net", ENV{USBC_DBC_NET}="1", ENV{NM_UNMANAGED}="1", ENV{ID_MM_DEVICE_IGNORE}="1", ATTR{mtu}="16384", ATTR{tx_queue_len}="256"

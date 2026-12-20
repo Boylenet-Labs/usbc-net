@@ -1,0 +1,103 @@
+From b1533c381737b176c9a4701d8651bffdc54f09cb Mon Sep 17 00:00:00 2001
+From: Matthew Boyle <132790785+mcboyle@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 01:37:07 +0000
+Subject: [PATCH] usb: host: xhci-dbgcap: add opt-in dbc_max_burst parameter
+ (0..15)
+
+---
+ drivers/usb/host/xhci-dbgcap.c | 55 +++++++++++++++++++++++++++++++++-
+ drivers/usb/host/xhci-dbgcap.h |  2 ++
+ 2 files changed, 56 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/host/xhci-dbgcap.c b/drivers/usb/host/xhci-dbgcap.c
+index 18f4a2d..1acd1ec 100644
+--- a/drivers/usb/host/xhci-dbgcap.c
++++ b/drivers/usb/host/xhci-dbgcap.c
+@@ -42,6 +42,50 @@ module_param(dbc_xfer_ring_segs, uint, 0444);
+ MODULE_PARM_DESC(dbc_xfer_ring_segs,
+ 		 "xHCI DbC bulk transfer ring segments (1..8, default 4)");
+ 
++static unsigned int dbc_max_burst = DBC_MAX_BURST_DEFAULT;
++
++static int dbc_max_burst_set(const char *val, const struct kernel_param *kp)
++{
++	unsigned int burst;
++	int ret;
++
++	ret = kstrtouint(val, 0, &burst);
++	if (ret)
++		return ret;
++	if (burst > DBC_MAX_BURST_MAX)
++		return -EINVAL;
++	WRITE_ONCE(*(unsigned int *)kp->arg, burst);
++	return 0;
++}
++
++static const struct kernel_param_ops dbc_max_burst_ops = {
++	.set	= dbc_max_burst_set,
++	.get	= param_get_uint,
++};
++
++/*
++ * Opt-in USB 3.2 SuperSpeed bMaxBurst tuning (0..15, default 0 = exact
++ * boylenet5 behavior using hardware DCCTRL.MaxBurst unchanged). Per xHCI
++ * 7.6.4.1, DCCTRL[23:16] is RO on silicon such as Intel 8086:7f6e (always 0),
++ * so dbc_resolve_max_burst() fails closed by clamping to hw_max_burst to
++ * avoid EP-context / descriptor mismatches on RO hardware while enabling
++ * up to 16x1024 B (16 KiB) bursts on capable controllers.
++ */
++module_param_cb(dbc_max_burst, &dbc_max_burst_ops, &dbc_max_burst, 0644);
++MODULE_PARM_DESC(dbc_max_burst,
++		 "Opt-in xHCI DbC bMaxBurst cap/target (0=boylenet5 hw default, 1..15; clamped to DCCTRL.MaxBurst)");
++
++static unsigned int dbc_resolve_max_burst(unsigned int hw_max_burst,
++					  unsigned int requested)
++{
++	unsigned int hw_cap;
++
++	if (requested == 0 || requested > DBC_MAX_BURST_MAX)
++		return hw_max_burst;
++	hw_cap = min_t(unsigned int, hw_max_burst, DBC_MAX_BURST_MAX);
++	return min_t(unsigned int, requested, hw_cap);
++}
++
+ static void dbc_free_ctx(struct device *dev, struct xhci_container_ctx *ctx)
+ {
+ 	if (!ctx)
+@@ -109,10 +153,19 @@ static void dbc_inc_deq(struct xhci_ring *ring)
+ static void xhci_dbc_init_ep_contexts(struct xhci_dbc *dbc)
+ {
+ 	struct xhci_ep_ctx      *ep_ctx;
++	unsigned int		hw_max_burst;
++	unsigned int		requested_burst;
+ 	unsigned int		max_burst;
+ 	dma_addr_t		deq;
+ 
+-	max_burst               = DBC_CTRL_MAXBURST(readl(&dbc->regs->control));
++	hw_max_burst            = DBC_CTRL_MAXBURST(readl(&dbc->regs->control));
++	requested_burst         = READ_ONCE(dbc_max_burst);
++	max_burst               = dbc_resolve_max_burst(hw_max_burst,
++							requested_burst);
++	if (requested_burst && requested_burst > max_burst)
++		dev_warn_once(dbc->dev,
++			      "dbc_max_burst=%u exceeds hardware DCCTRL.MaxBurst=%u (RO per xHCI 7.6.4.1); clamped to %u\n",
++			      requested_burst, hw_max_burst, max_burst);
+ 
+ 	/* Populate bulk out endpoint context: */
+ 	ep_ctx                  = dbc_bulkout_ctx(dbc);
+diff --git a/drivers/usb/host/xhci-dbgcap.h b/drivers/usb/host/xhci-dbgcap.h
+index 50cf73b..43a8acb 100644
+--- a/drivers/usb/host/xhci-dbgcap.h
++++ b/drivers/usb/host/xhci-dbgcap.h
+@@ -118,6 +118,8 @@ struct dbc_ep {
+ #define DBC_XFER_RING_SEGS_DEFAULT	4U
+ #define DBC_XFER_RING_SEGS_MAX		8U
+ #define DBC_EVT_RING_SEGS_MAX		16U
++#define DBC_MAX_BURST_DEFAULT		0U
++#define DBC_MAX_BURST_MAX		15U
+ /*
+  * Private structure for DbC hardware state:
+  */
+-- 
+2.53.0
+

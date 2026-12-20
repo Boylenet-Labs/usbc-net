@@ -1,0 +1,583 @@
+From 08394b5ad0dc028a16c62b96fe96cd51b91187e2 Mon Sep 17 00:00:00 2001
+From: Matthew Boyle <132790785+mcboyle@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 03:55:37 +0000
+Subject: [PATCH] usb: host: xhci-dbgnet: boylenet7 adaptive coalescing, RX
+ zero-copy slicing, TX bounce depth & pcpu stats
+
+---
+ drivers/usb/host/xhci-dbgnet.c | 399 +++++++++++++++++++++++++++++++--
+ drivers/usb/host/xhci-dbgnet.h |  36 +++
+ 2 files changed, 411 insertions(+), 24 deletions(-)
+
+diff --git a/drivers/usb/host/xhci-dbgnet.c b/drivers/usb/host/xhci-dbgnet.c
+index 18632b2..7a5bdf9 100644
+--- a/drivers/usb/host/xhci-dbgnet.c
++++ b/drivers/usb/host/xhci-dbgnet.c
+@@ -214,6 +214,168 @@ module_param_cb(dbc_erdp_batch, &dbc_net_erdp_batch_ops,
+ 		&dbc_net_erdp_batch_param, 0644);
+ MODULE_PARM_DESC(dbc_erdp_batch, "Opt-in DbC ERDP MMIO write batch size in events (0=boylenet5 default, 1..64; latched at ifup)");
+ 
++static unsigned int dbc_adaptive_coalesce_param;
++static unsigned int dbc_rx_zerocopy_param;
++static unsigned int dbc_tx_ring_depth_param;
++
++static int dbc_net_bool_param_set(const char *val,
++				  const struct kernel_param *kp)
++{
++	return dbc_net_bounded_uint_set(val, kp, 1U);
++}
++
++static const struct kernel_param_ops dbc_net_bool_param_ops = {
++	.set	= dbc_net_bool_param_set,
++	.get	= param_get_uint,
++};
++
++/*
++ * Boylenet7 opt-in adaptive superframe coalescing (0=off default,
++ * 1=enable 0..80 us scaling: 0 us under low PPS / PTP probes, up to
++ * 80 us under bulk TCP load). Latched at ifup.
++ */
++module_param_cb(dbc_adaptive_coalesce, &dbc_net_bool_param_ops,
++		&dbc_adaptive_coalesce_param, 0644);
++MODULE_PARM_DESC(dbc_adaptive_coalesce, "Opt-in adaptive superframe coalescing (0=boylenet6 default, 1=enabled; latched at ifup)");
++
++/*
++ * Boylenet7 opt-in aligned RX page_pool zero-copy fast-path (0=off default,
++ * 1=slice aligned v5 subframes >= 1024 B via page_pool_ref_page + skb frag).
++ */
++module_param_cb(dbc_rx_zerocopy, &dbc_net_bool_param_ops,
++		&dbc_rx_zerocopy_param, 0644);
++MODULE_PARM_DESC(dbc_rx_zerocopy, "Opt-in aligned RX page_pool zero-copy fast-path (0=boylenet6 default, 1=enabled; latched at ifup)");
++
++static bool dbc_net_tx_ring_depth_valid(unsigned int depth)
++{
++	return depth == 0U ||
++	       (depth >= DBC_NET_TX_RING_DEPTH_MIN &&
++		depth <= DBC_NET_TX_RING_DEPTH_MAX &&
++		is_power_of_2(depth));
++}
++
++static unsigned int dbc_net_tx_ring_depth_resolve(unsigned int depth)
++{
++	return (depth != 0U && dbc_net_tx_ring_depth_valid(depth)) ?
++	       depth : DBC_NET_TX_POOL_SIZE;
++}
++
++static int dbc_net_tx_ring_depth_set(const char *val,
++				     const struct kernel_param *kp)
++{
++	unsigned int v;
++	int ret;
++
++	ret = kstrtouint(val, 0, &v);
++	if (ret)
++		return ret;
++	if (!dbc_net_tx_ring_depth_valid(v))
++		return -EINVAL;
++	WRITE_ONCE(*(unsigned int *)kp->arg, v);
++	return 0;
++}
++
++static const struct kernel_param_ops dbc_net_tx_ring_depth_ops = {
++	.set	= dbc_net_tx_ring_depth_set,
++	.get	= param_get_uint,
++};
++
++/*
++ * Boylenet7 opt-in pre-mapped coherent TX bounce ring depth (0=default 256,
++ * or power-of-2 in 64..1024). Latched at probe/ring allocation.
++ */
++module_param_cb(dbc_tx_ring_depth, &dbc_net_tx_ring_depth_ops,
++		&dbc_tx_ring_depth_param, 0644);
++MODULE_PARM_DESC(dbc_tx_ring_depth, "Opt-in pre-mapped coherent TX bounce ring depth (0=default 256, or power-of-2 64..1024)");
++
++static u32 dbc_net_adaptive_coalesce_us(u32 pps_est, u32 avg_len,
++					u32 tx_inflight, bool enabled)
++{
++	u32 win;
++	u32 span;
++
++	if (!enabled)
++		return 0U;
++	if (pps_est < DBC_NET_ADAPT_LOW_PPS ||
++	    avg_len <= DBC_NET_ADAPT_LAT_BYTES)
++		return 0U;
++	if (pps_est >= DBC_NET_ADAPT_HIGH_PPS &&
++	    avg_len >= DBC_NET_ADAPT_BULK_BYTES && tx_inflight >= 2U)
++		return DBC_NET_ADAPT_COAL_DEFAULT_MAX_US;
++	span = DBC_NET_ADAPT_COAL_DEFAULT_MAX_US - DBC_NET_ADAPT_COAL_MIN_US;
++	win = DBC_NET_ADAPT_COAL_MIN_US +
++	      (u32)(((u64)clamp_t(u32, pps_est, DBC_NET_ADAPT_LOW_PPS,
++				  DBC_NET_ADAPT_HIGH_PPS) -
++		     DBC_NET_ADAPT_LOW_PPS) * span /
++		    (DBC_NET_ADAPT_HIGH_PPS - DBC_NET_ADAPT_LOW_PPS));
++	if (tx_inflight < 2U)
++		win = min_t(u32, win, DBC_NET_ADAPT_COAL_DEFAULT_MAX_US / 2U);
++	return clamp_t(u32, win, DBC_NET_ADAPT_COAL_MIN_US,
++		       DBC_NET_ADAPT_COAL_MAX_US);
++}
++
++static bool dbc_net_rx_zc_eligible(bool enabled, bool has_page,
++				   bool has_xdp, bool is_gso,
++				   u32 pkt_off, u32 pkt_len, u32 page_size)
++{
++	if (!enabled || !has_page)
++		return false;
++	if (has_xdp && !is_gso)
++		return false;
++	if (pkt_len < DBC_NET_RX_ZC_MIN_LEN || pkt_off < DBC_NET_RX_HEADROOM)
++		return false;
++	if (pkt_off & (DBC_NET_V5_ALIGN - 1U))
++		return false;
++	if (pkt_off > page_size || pkt_len > page_size - pkt_off)
++		return false;
++	return true;
++}
++
++static void dbc_net_pcpu_rx_inc(struct xhci_dbc_net *p, bool hit)
++{
++	struct dbc_net_pcpu_stats *s;
++
++	if (!p->pcpu_stats)
++		return;
++	s = this_cpu_ptr(p->pcpu_stats);
++	u64_stats_update_begin(&s->rx_syncp);
++	if (hit)
++		s->rx_zc_hits++;
++	else
++		s->rx_zc_fallbacks++;
++	u64_stats_update_end(&s->rx_syncp);
++}
++
++static void dbc_net_pcpu_tx_bounce_inc(struct xhci_dbc_net *p, bool hit)
++{
++	struct dbc_net_pcpu_stats *s;
++
++	if (!p->pcpu_stats)
++		return;
++	s = this_cpu_ptr(p->pcpu_stats);
++	u64_stats_update_begin(&s->tx_syncp);
++	if (hit)
++		s->tx_bounce_hits++;
++	else
++		s->tx_bounce_fallbacks++;
++	u64_stats_update_end(&s->tx_syncp);
++}
++
++static void dbc_net_pcpu_adapt_inc(struct xhci_dbc_net *p, bool hold)
++{
++	struct dbc_net_pcpu_stats *s;
++
++	if (!p->pcpu_stats)
++		return;
++	s = this_cpu_ptr(p->pcpu_stats);
++	u64_stats_update_begin(&s->tx_syncp);
++	if (hold)
++		s->adapt_coalesce_holds++;
++	else
++		s->adapt_coalesce_flushes++;
++	u64_stats_update_end(&s->tx_syncp);
++}
++
+ #define DBC_NET_TX_ZCOPY_THRESH	2048U
+ 
+ #ifndef TRB_SEGMENT_SIZE_BYTES_GUARD
+@@ -1365,6 +1527,7 @@ static int dbc_net_v5_tx_flush_locked(struct xhci_dbc_net *p)
+ 	p->tx_inflight++;
+ 	p->tx_superframes++;
+ 	p->tx_subframes += slot->nr_sub;
++	dbc_net_pcpu_tx_bounce_inc(p, true);
+ 	writel(DBC_DOOR_BELL_TARGET(BULK_OUT), &p->dbc->regs->doorbell);
+ 	return 0;
+ }
+@@ -1494,27 +1657,65 @@ static int dbc_net_v5_tx_agg_skb(struct xhci_dbc_net *p, struct sk_buff *skb,
+ 	dbc_net_v5_tx_agg_commit_locked(p, sub, l3_len, flags, csum_start,
+ 					csum_offset, true);
+ 
+-	/*
+-	 * BQL (netdev_sent_queue() above) or the stack may have stopped the
+-	 * queue with xmit_more still set: no further xmit is coming, so close
+-	 * the superframe now instead of waiting for the poll timer.
+-	 */
+-	if ((!xmit_more ||
+-	     netif_xmit_stopped(netdev_get_tx_queue(p->ndev, 0)) ||
+-	     slot->nr_sub >= DBC_NET_V5_MAX_SUBFRAMES ||
+-	     p->tx_inflight >= p->tx_count - 4U) &&
+-	    dbc_net_v5_tx_flush_locked(p)) {
+-		/* Ring full: in-flight TDs complete, their NAPI poll flushes */
+-		netif_stop_queue(p->ndev);
+-		p->ring_full_stops++;
+-	}
+-	if (p->tx_inflight >= p->tx_count - 2U ||
+-	    dbc_net_num_trbs_free(ring_out) <= DBC_NET_MAX_SEG_PER_TD * 2U)
+-		netif_stop_queue(p->ndev);
+-	spin_unlock_irqrestore(&p->tx_lock, irq_flags);
++	{
++		u32 timer_us = DBC_NET_POLL_MIN_US;
++		bool force_flush = netif_xmit_stopped(netdev_get_tx_queue(p->ndev, 0)) ||
++				   slot->nr_sub >= DBC_NET_V5_MAX_SUBFRAMES ||
++				   p->tx_inflight >= p->tx_count - 4U;
++		bool do_flush = !xmit_more || force_flush;
++
++		if (unlikely(READ_ONCE(p->adaptive_coalesce))) {
++			u64 now = ktime_get_ns();
++
++			p->adapt_epoch_pkts++;
++			p->adapt_epoch_bytes += l3_len;
++			if (!p->adapt_epoch_ns ||
++			    now - p->adapt_epoch_ns >= DBC_NET_ADAPT_EPOCH_NS) {
++				u64 dt = p->adapt_epoch_ns ? (now - p->adapt_epoch_ns) :
++					 DBC_NET_ADAPT_EPOCH_NS;
++				u32 pps = dt ? (u32)div64_u64((u64)p->adapt_epoch_pkts *
++							      NSEC_PER_SEC, dt) : 0U;
++				u32 avg = p->adapt_epoch_pkts ?
++					  (u32)div64_u64(p->adapt_epoch_bytes,
++							 p->adapt_epoch_pkts) : l3_len;
++
++				WRITE_ONCE(p->adaptive_coalesce_us,
++					   dbc_net_adaptive_coalesce_us(pps, avg,
++									p->tx_inflight,
++									true));
++				p->adapt_epoch_ns = now;
++				p->adapt_epoch_pkts = 0;
++				p->adapt_epoch_bytes = 0;
++			}
++			if (l3_len <= DBC_NET_ADAPT_LAT_BYTES && p->tx_inflight == 0)
++				WRITE_ONCE(p->adaptive_coalesce_us, 0U);
++			if (!force_flush && READ_ONCE(p->adaptive_coalesce_us) > 0U) {
++				do_flush = false;
++				timer_us = max_t(u32, DBC_NET_POLL_MIN_US,
++						 READ_ONCE(p->adaptive_coalesce_us));
++				dbc_net_pcpu_adapt_inc(p, true);
++			} else {
++				dbc_net_pcpu_adapt_inc(p, false);
++			}
++		}
++		/*
++		 * BQL (netdev_sent_queue() above) or the stack may have stopped the
++		 * queue with xmit_more still set: no further xmit is coming, so close
++		 * the superframe now instead of waiting for the poll timer.
++		 */
++		if (do_flush && dbc_net_v5_tx_flush_locked(p)) {
++			/* Ring full: in-flight TDs complete, their NAPI poll flushes */
++			netif_stop_queue(p->ndev);
++			p->ring_full_stops++;
++		}
++		if (p->tx_inflight >= p->tx_count - 2U ||
++		    dbc_net_num_trbs_free(ring_out) <= DBC_NET_MAX_SEG_PER_TD * 2U)
++			netif_stop_queue(p->ndev);
++		spin_unlock_irqrestore(&p->tx_lock, irq_flags);
+ 
+-	dev_consume_skb_any(skb);
+-	dbc_net_arm_timer(p, DBC_NET_POLL_MIN_US);
++		dev_consume_skb_any(skb);
++		dbc_net_arm_timer(p, timer_us);
++	}
+ 	return 0;
+ }
+ 
+@@ -1831,6 +2032,9 @@ static int dbc_net_tx_enqueue_skb(struct xhci_dbc_net *p, struct sk_buff *skb,
+ 		slot->dma[0] = slot->coherent_dma;
+ 		slot->len[0] = (u32)(hdr_sz + l3_len);
+ 		slot->nr_maps = 1;
++		dbc_net_pcpu_tx_bounce_inc(p, true);
++	} else {
++		dbc_net_pcpu_tx_bounce_inc(p, false);
+ 	}
+ 
+ 	rc = dbc_net_emit_trb_chain(ring_out, slot);
+@@ -2958,10 +3162,57 @@ static void dbc_net_rx_resync(struct xhci_dbc_net *p)
+  * overwrite the 14 bytes in front of it with the synthetic Ethernet header,
+  * so it must go last. Copied subframes bypass XDP exactly as carry frames do.
+  */
++/*
++ * Boylenet7 zero-copy slice delivery: copy only ETH_HLEN + header into a
++ * small linear SKB and attach the payload as a page_pool-refcounted frag.
++ * Never writes into @page, so adjacent subframes sharing @page stay intact.
++ */
++static bool dbc_net_v5_rx_zc_slice(struct xhci_dbc_net *p, struct page *page,
++				   u32 l3_off, u32 pkt_len,
++				   const struct dbc_net_v4_hdr *m)
++{
++	u32 page_size = (u32)(PAGE_SIZE << p->rx_order);
++	u32 hlen = DBC_NET_RX_ZC_HDR_COPY;
++	bool is_gso = (m->flags & DBC_NET_V5_F_GSO) != 0;
++	struct sk_buff *skb;
++	u8 *eth_start;
++	const u8 *l3;
++	u32 truesize;
++
++	/* Single-subframe GSO stays on the audited dbc_net_deliver_frame() path */
++	if (is_gso || hlen >= pkt_len ||
++	    !dbc_net_ip_type((u8 *)page_address(page) + l3_off, pkt_len))
++		return false;
++	skb = napi_alloc_skb(&p->napi, ETH_HLEN + hlen);
++	if (unlikely(!skb))
++		return false;
++	l3 = (const u8 *)page_address(page) + l3_off;
++	eth_start = skb_put(skb, ETH_HLEN + hlen);
++	dbc_net_synthesize_eth(p->ndev, eth_start, l3);
++	memcpy(eth_start + ETH_HLEN, l3, hlen);
++	truesize = min_t(u32, page_size, ALIGN(pkt_len - hlen, 4096U));
++	page_pool_ref_page(page);
++	skb_add_rx_frag(skb, 0, page, (int)(l3_off + hlen),
++			(int)(pkt_len - hlen), truesize);
++	skb_mark_for_recycle(skb);
++	skb->protocol = eth_type_trans(skb, p->ndev);
++	skb->ip_summed = CHECKSUM_NONE;
++	napi_gro_receive(&p->napi, skb);
++	u64_stats_update_begin(&p->syncp);
++	p->rx_packets++;
++	p->rx_bytes += pkt_len;
++	u64_stats_update_end(&p->syncp);
++	return true;
++}
++
+ static void dbc_net_v5_deliver_sf(struct xhci_dbc_net *p, struct page *page,
+ 				  u8 *buf, u32 total, bool *xdp_redirected)
+ {
+ 	struct dbc_net_v5_sf_hdr h;
++	bool zc_on = READ_ONCE(p->rx_zerocopy) != 0;
++	bool has_xdp = rcu_access_pointer(p->xdp_prog) != NULL;
++	u32 page_size = (u32)(PAGE_SIZE << p->rx_order);
++	bool orig_consumed = false;
+ 	u16 nr, i, seq;
+ 	u32 off = sizeof(h);
+ 
+@@ -2983,11 +3234,38 @@ static void dbc_net_v5_deliver_sf(struct xhci_dbc_net *p, struct page *page,
+ 		off += sizeof(sh);
+ 		plen = be32_to_cpu(sh.len);
+ 		dbc_net_v5_sub_meta(&sh, &m);
+-		(void)dbc_net_deliver_frame(p, i + 1U == nr ? page : NULL,
+-					    buf + off, plen, &m,
+-					    xdp_redirected);
++		if (zc_on) {
++			u32 pkt_off = page ? (u32)((buf + off) - (u8 *)page_address(page)) : 0U;
++			bool is_gso = (m.flags & DBC_NET_V5_F_GSO) != 0;
++			bool elig = dbc_net_rx_zc_eligible(true, page != NULL,
++							   has_xdp, is_gso,
++							   pkt_off, plen, page_size);
++
++			if (elig && nr == 1U) {
++				(void)dbc_net_deliver_frame(p, page, buf + off,
++							    plen, &m, xdp_redirected);
++				orig_consumed = true;
++				dbc_net_pcpu_rx_inc(p, true);
++			} else if (elig &&
++				   dbc_net_v5_rx_zc_slice(p, page, pkt_off,
++							  plen, &m)) {
++				dbc_net_pcpu_rx_inc(p, true);
++			} else {
++				(void)dbc_net_deliver_frame(p, NULL, buf + off,
++							    plen, &m, xdp_redirected);
++				dbc_net_pcpu_rx_inc(p, false);
++			}
++		} else {
++			if (i + 1U == nr)
++				orig_consumed = true;
++			(void)dbc_net_deliver_frame(p, i + 1U == nr ? page : NULL,
++						    buf + off, plen, &m,
++						    xdp_redirected);
++		}
+ 		off += plen;
+ 	}
++	if (page && !orig_consumed)
++		page_pool_recycle_direct(p->rx_pool, page);
+ 	p->rx_superframes++;
+ 	p->rx_subframes += nr;
+ }
+@@ -3697,6 +3975,14 @@ static int dbc_net_open(struct net_device *ndev)
+ 	p->erdp_batch = (u16)min_t(unsigned int,
+ 				   READ_ONCE(dbc_net_erdp_batch_param),
+ 				   DBC_NET_ERDP_BATCH_MAX);
++	p->adaptive_coalesce = (u8)min_t(unsigned int,
++					  READ_ONCE(dbc_adaptive_coalesce_param), 1U);
++	p->rx_zerocopy = (u8)min_t(unsigned int,
++				    READ_ONCE(dbc_rx_zerocopy_param), 1U);
++	p->adaptive_coalesce_us = 0U;
++	p->adapt_epoch_ns = 0ULL;
++	p->adapt_epoch_pkts = 0U;
++	p->adapt_epoch_bytes = 0ULL;
+ 	spin_lock_irqsave(&p->timer_lock, tflags);
+ 	WRITE_ONCE(p->stopping, false);
+ 	spin_unlock_irqrestore(&p->timer_lock, tflags);
+@@ -3840,6 +4126,15 @@ static const char dbc_net_gstrings[][ETH_GSTRING_LEN] = {
+ 	"tx_td_bounce_pkts",
+ 	"tx_td_align_copies",
+ 	"tx_td_unaligned",
++	/* Boylenet7 (appended): zero-copy, bounce ring, adaptive coalescing, pcpu stats */
++	"rx_zc_hits",
++	"rx_zc_fallbacks",
++	"tx_bounce_hits",
++	"tx_bounce_fallbacks",
++	"adaptive_coalesce_us",
++	"adapt_coalesce_holds",
++	"adapt_coalesce_flushes",
++	"tx_ring_depth",
+ };
+ 
+ /* Pages returned to the RX page_pool for reuse (fast cache + ptr_ring) */
+@@ -3900,6 +4195,42 @@ static void dbc_net_get_ethtool_stats(struct net_device *ndev,
+ 	data[25] = p->tx_td_unaligned;
+ 	spin_unlock_irqrestore(&p->tx_lock, irq_flags);
+ 	data[16] = dbc_net_rx_pp_recycles(p);
++	{
++		u64 zc_h = 0, zc_f = 0, tb_h = 0, tb_f = 0, ac_h = 0, ac_f = 0;
++		int cpu;
++
++		if (p->pcpu_stats) {
++			for_each_possible_cpu(cpu) {
++				const struct dbc_net_pcpu_stats *s = per_cpu_ptr(p->pcpu_stats, cpu);
++				u64 h0, f0, h1, f1, h2, f2;
++				unsigned int start;
++
++				do {
++					start = u64_stats_fetch_begin(&s->rx_syncp);
++					h0 = s->rx_zc_hits;
++					f0 = s->rx_zc_fallbacks;
++				} while (u64_stats_fetch_retry(&s->rx_syncp, start));
++				do {
++					start = u64_stats_fetch_begin(&s->tx_syncp);
++					h1 = s->tx_bounce_hits;
++					f1 = s->tx_bounce_fallbacks;
++					h2 = s->adapt_coalesce_holds;
++					f2 = s->adapt_coalesce_flushes;
++				} while (u64_stats_fetch_retry(&s->tx_syncp, start));
++				zc_h += h0; zc_f += f0;
++				tb_h += h1; tb_f += f1;
++				ac_h += h2; ac_f += f2;
++			}
++		}
++		data[26] = zc_h;
++		data[27] = zc_f;
++		data[28] = tb_h;
++		data[29] = tb_f;
++		data[30] = READ_ONCE(p->adaptive_coalesce_us);
++		data[31] = ac_h;
++		data[32] = ac_f;
++		data[33] = p->tx_count;
++	}
+ }
+ 
+ static const struct ethtool_ops dbc_net_ethtool_ops = {
+@@ -3916,7 +4247,8 @@ static int dbc_net_alloc_rings(struct xhci_dbc_net *p)
+ 	u16 i;
+ 
+ 	p->rx_count = DBC_NET_RX_POOL_SIZE;
+-	p->tx_count = DBC_NET_TX_POOL_SIZE;
++	p->tx_count = (u16)dbc_net_tx_ring_depth_resolve(READ_ONCE(dbc_tx_ring_depth_param));
++	p->tx_ring_depth = p->tx_count;
+ 	p->rx_slots = kvcalloc(p->rx_count, sizeof(*p->rx_slots), GFP_KERNEL);
+ 	p->tx_slots = kvcalloc(p->tx_count, sizeof(*p->tx_slots), GFP_KERNEL);
+ 	p->rx_carry_buf = kvzalloc(DBC_NET_CARRY_CAP, GFP_KERNEL);
+@@ -4200,6 +4532,21 @@ int xhci_dbc_net_probe(struct xhci_dbc *dbc)
+ 	hrtimer_setup(&p->poll_tmr, dbc_net_poll_timer, CLOCK_MONOTONIC,
+ 		      HRTIMER_MODE_REL_PINNED);
+ 
++	p->pcpu_stats = alloc_percpu(struct dbc_net_pcpu_stats);
++	if (!p->pcpu_stats) {
++		err = -ENOMEM;
++		goto err_free_rings;
++	}
++	{
++		int cpu;
++
++		for_each_possible_cpu(cpu) {
++			struct dbc_net_pcpu_stats *s = per_cpu_ptr(p->pcpu_stats, cpu);
++
++			u64_stats_init(&s->rx_syncp);
++			u64_stats_init(&s->tx_syncp);
++		}
++	}
+ 	err = dbc_net_alloc_rings(p);
+ 	if (err)
+ 		goto err_free_rings;
+@@ -4217,6 +4564,8 @@ int xhci_dbc_net_probe(struct xhci_dbc *dbc)
+ 
+ err_free_rings:
+ 	dbc_net_free_rings(p);
++	free_percpu(p->pcpu_stats);
++	p->pcpu_stats = NULL;
+ 	netif_napi_del(&p->napi);
+ 	free_netdev(ndev);
+ 	return err;
+@@ -4252,6 +4601,8 @@ void xhci_dbc_net_remove(struct xhci_dbc *dbc)
+ 		bpf_prog_put(old_prog);
+ 
+ 	dbc_net_free_rings(p);
++	free_percpu(p->pcpu_stats);
++	p->pcpu_stats = NULL;
+ 	netif_napi_del(&p->napi);
+ 	dbc->priv = NULL;
+ 	free_netdev(p->ndev);
+diff --git a/drivers/usb/host/xhci-dbgnet.h b/drivers/usb/host/xhci-dbgnet.h
+index ae96898..0723274 100644
+--- a/drivers/usb/host/xhci-dbgnet.h
++++ b/drivers/usb/host/xhci-dbgnet.h
+@@ -17,6 +17,8 @@
+ #include <linux/netdevice.h>
+ #include <linux/hrtimer.h>
+ #include <linux/spinlock.h>
++#include <linux/log2.h>
++#include <linux/u64_stats_sync.h>
+ #include <linux/workqueue.h>
+ #include <net/xdp.h>
+ 
+@@ -493,6 +495,19 @@ struct dbc_net_td_bounce {
+ /* Boylenet6 opt-in tuning bounds (default 0 = exact boylenet5 behavior) */
+ #define DBC_NET_RX_DB_BATCH_MAX		64U
+ #define DBC_NET_ERDP_BATCH_MAX		64U
++/* Boylenet7 opt-in frontier tuning bounds (all default 0 = boylenet6) */
++#define DBC_NET_ADAPT_COAL_DEFAULT_MAX_US	80U
++#define DBC_NET_ADAPT_COAL_MIN_US		20U
++#define DBC_NET_ADAPT_COAL_MAX_US		100U
++#define DBC_NET_ADAPT_LOW_PPS			2000U
++#define DBC_NET_ADAPT_HIGH_PPS			25000U
++#define DBC_NET_ADAPT_LAT_BYTES			256U
++#define DBC_NET_ADAPT_BULK_BYTES		1024U
++#define DBC_NET_ADAPT_EPOCH_NS			1000000ULL
++#define DBC_NET_RX_ZC_MIN_LEN			1024U
++#define DBC_NET_RX_ZC_HDR_COPY			128U
++#define DBC_NET_TX_RING_DEPTH_MIN		64U
++#define DBC_NET_TX_RING_DEPTH_MAX		1024U
+ /* Retired TDs searched when a TX completion names no in-flight terminal TRB */
+ #define DBC_NET_TX_HIST_SLOTS		16U
+ 
+@@ -505,6 +520,18 @@ enum dbc_net_tx_evt_class {
+ 
+ struct page_pool;
+ 
++/* Boylenet7 lockless per-CPU ring stats: separate RX (NAPI) and TX (tx_lock) syncp */
++struct dbc_net_pcpu_stats {
++	struct u64_stats_sync rx_syncp;
++	u64 rx_zc_hits;
++	u64 rx_zc_fallbacks;
++	struct u64_stats_sync tx_syncp;
++	u64 tx_bounce_hits;
++	u64 tx_bounce_fallbacks;
++	u64 adapt_coalesce_holds;
++	u64 adapt_coalesce_flushes;
++};
++
+ struct dbc_net_rx_slot {
+ 	struct page *page;
+ 	dma_addr_t dma;
+@@ -661,6 +688,15 @@ struct xhci_dbc_net {
+ 	u16 rx_db_pending;
+ 	u16 erdp_batch;
+ 	u32 erdp_pending;
++	/* Boylenet7: opt-in adaptive coalesce, RX zero-copy, TX bounce depth, pcpu stats */
++	u8 adaptive_coalesce;
++	u8 rx_zerocopy;
++	u16 tx_ring_depth;
++	u32 adaptive_coalesce_us;
++	u64 adapt_epoch_ns;
++	u32 adapt_epoch_pkts;
++	u64 adapt_epoch_bytes;
++	struct dbc_net_pcpu_stats __percpu *pcpu_stats;
+ };
+ 
+ #if defined(CONFIG_USB_XHCI_DBGCAP_NET) || defined(XHCI_DBGNET_STANDALONE)
+-- 
+2.53.0
+

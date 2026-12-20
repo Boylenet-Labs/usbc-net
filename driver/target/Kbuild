@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m := xhci-dbgnet.o
+ccflags-y += -DXHCI_DBGNET_STANDALONE -Wall -Werror

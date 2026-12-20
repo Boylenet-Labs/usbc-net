@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Intel Arrow Lake xhci_dbc Boot Persistence (d3cold_allowed=0, power/control=on, safe dbc enable)
+After=local-fs.target systemd-udev-settle.service klp-xhci-dbc.service
+Wants=systemd-udev-settle.service
+Before=usbc-net.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/usbc-dbc-enable.sh
+
+[Install]
+WantedBy=multi-user.target

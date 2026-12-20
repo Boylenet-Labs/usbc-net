@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-2.0-only
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  opsec-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install CI dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc make clang libbpf-dev pkg-config
+          python -m pip install --upgrade pip pytest ruff
+
+      - name: OPSEC & credential hygiene gate
+        run: python3 .github/scripts/opsec_hygiene_check.py
+
+      - name: Shell syntax check (bash -n)
+        run: |
+          find . -name '*.sh' -not -path './.git/*' -print0 | xargs -0 -n1 bash -n
+
+      - name: Ruff lint check
+        run: ruff check .github/scripts tools benchmarks xdp tests
+
+      - name: Patch 0001+0002 sync and apply check
+        run: python3 driver/target/scripts/sync-dbgnet-patch.py --apply-check
+
+      - name: Target patch apply checks (0001+0002+0004 and +0005)
+        run: |
+          ./scripts/check-v6-build.sh
+          ./scripts/check-v7-build.sh
+
+      - name: Micro-benchmark C build and selftest (native + portable)
+        run: make -C benchmarks/micro test
+
+      - name: Pytest suite (hermetic, C-harness, and repo integrity)
+        run: pytest -q tests/

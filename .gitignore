@@ -1,0 +1,31 @@
+# Build artifacts
+*.o
+*.ko
+*.mod
+*.mod.c
+*.mod.o
+*.cmd
+*.symvers
+*.order
+.*.cmd
+.tmp_versions/
+Module.symvers
+modules.order
+benchmarks/micro/crc32c_ring_bench
+benchmarks/micro/crc32c_ring_bench_portable
+benchmarks/micro/crc32c_ring_bench_mutant
+contrib/xdp-wormhole/*.bpf.o
+contrib/xdp-wormhole/harness
+xdp/*.bpf.o
+
+# Python / pytest / ruff caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Local run outputs
+/out/
+*.log
+*.json.tmp
+*.flamegraph.svg

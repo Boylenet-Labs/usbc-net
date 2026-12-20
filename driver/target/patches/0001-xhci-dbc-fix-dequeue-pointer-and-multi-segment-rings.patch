@@ -1,0 +1,510 @@
+From e32d53cfedcc41d7d1c7db0a3dba9a92ff615786 Mon Sep 17 00:00:00 2001
+From: Matthew Boyle <132790785+mcboyle@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 14:15:08 +0000
+Subject: [PATCH] usb: host: xhci-dbgcap: fix dequeue pointer and support
+ multi-segment DbC rings
+
+---
+ drivers/usb/host/xhci-dbgcap.c | 261 +++++++++++++++++++++++++--------
+ drivers/usb/host/xhci-dbgcap.h |   4 +
+ 2 files changed, 205 insertions(+), 60 deletions(-)
+
+diff --git a/drivers/usb/host/xhci-dbgcap.c b/drivers/usb/host/xhci-dbgcap.c
+index 6a9f73f..9bcff32 100644
+--- a/drivers/usb/host/xhci-dbgcap.c
++++ b/drivers/usb/host/xhci-dbgcap.c
+@@ -12,6 +12,7 @@
+ #include <linux/errno.h>
+ #include <linux/kstrtox.h>
+ #include <linux/list.h>
++#include <linux/moduleparam.h>
+ #include <linux/nls.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/slab.h>
+@@ -35,6 +36,11 @@ static const struct dbc_str dbc_str_default = {
+ 	.serial = "0001",
+ };
+ 
++static unsigned int dbc_xfer_ring_segs = DBC_XFER_RING_SEGS_DEFAULT;
++module_param(dbc_xfer_ring_segs, uint, 0444);
++MODULE_PARM_DESC(dbc_xfer_ring_segs,
++		 "xHCI DbC bulk transfer ring segments (1..8, default 4)");
++
+ static void dbc_free_ctx(struct device *dev, struct xhci_container_ctx *ctx)
+ {
+ 	if (!ctx)
+@@ -43,21 +49,62 @@ static void dbc_free_ctx(struct device *dev, struct xhci_container_ctx *ctx)
+ 	kfree(ctx);
+ }
+ 
+-/* we use only one segment for DbC rings */
+ static void dbc_ring_free(struct device *dev, struct xhci_ring *ring)
+ {
++	struct xhci_segment *seg, *next;
++	unsigned int i;
++
+ 	if (!ring)
+ 		return;
+ 
+-	if (ring->first_seg) {
+-		dma_free_coherent(dev, TRB_SEGMENT_SIZE,
+-				  ring->first_seg->trbs,
+-				  ring->first_seg->dma);
+-		kfree(ring->first_seg);
++	if (ring->last_seg)
++		ring->last_seg->next = NULL;
++
++	seg = ring->first_seg;
++	for (i = 0; seg && i < ring->num_segs; i++) {
++		next = seg->next;
++		if (seg->trbs)
++			dma_free_coherent(dev, TRB_SEGMENT_SIZE,
++					  seg->trbs, seg->dma);
++		kfree(seg);
++		seg = next;
+ 	}
+ 	kfree(ring);
+ }
+ 
++static void dbc_inc_deq(struct xhci_ring *ring)
++{
++	unsigned int link_trb_count = 0;
++
++	if (ring->type == TYPE_EVENT) {
++		if (ring->dequeue != &ring->deq_seg->trbs[TRBS_PER_SEGMENT - 1]) {
++			ring->dequeue++;
++			return;
++		}
++		if (ring->deq_seg == ring->last_seg)
++			ring->cycle_state ^= 1;
++		ring->deq_seg = ring->deq_seg->next;
++		ring->dequeue = ring->deq_seg->trbs;
++		return;
++	}
++
++	if (!TRB_TYPE_LINK_LE32(ring->dequeue->link.control)) {
++		if (ring->dequeue == &ring->deq_seg->trbs[TRBS_PER_SEGMENT - 1]) {
++			ring->deq_seg = ring->deq_seg->next;
++			ring->dequeue = ring->deq_seg->trbs;
++		} else {
++			ring->dequeue++;
++		}
++	}
++
++	while (TRB_TYPE_LINK_LE32(ring->dequeue->link.control)) {
++		ring->deq_seg = ring->deq_seg->next;
++		ring->dequeue = ring->deq_seg->trbs;
++		if (++link_trb_count > ring->num_segs)
++			break;
++	}
++}
++
+ static void xhci_dbc_init_ep_contexts(struct xhci_dbc *dbc)
+ {
+ 	struct xhci_ep_ctx      *ep_ctx;
+@@ -176,6 +223,8 @@ static void xhci_dbc_giveback(struct dbc_request *req, int status)
+ {
+ 	struct xhci_dbc		*dbc = req->dbc;
+ 	struct device		*dev = dbc->dev;
++	struct dbc_ep		*dep = &dbc->eps[req->direction];
++	union xhci_trb		*done_trb = req->trb;
+ 
+ 	list_del_init(&req->list_pending);
+ 	req->trb_dma = 0;
+@@ -184,6 +233,18 @@ static void xhci_dbc_giveback(struct dbc_request *req, int status)
+ 	if (req->status == -EINPROGRESS)
+ 		req->status = status;
+ 
++	if (done_trb && dep->ring && req->status != -ESHUTDOWN) {
++		unsigned int max_steps = dep->ring->num_segs * TRBS_PER_SEGMENT;
++
++		while (max_steps--) {
++			union xhci_trb *cur = dep->ring->dequeue;
++
++			dbc_inc_deq(dep->ring);
++			if (cur == done_trb)
++				break;
++		}
++	}
++
+ 	trace_xhci_dbc_giveback_request(req);
+ 
+ 	dma_unmap_single(dev,
+@@ -277,9 +338,12 @@ xhci_dbc_queue_trb(struct xhci_ring *ring, u32 field1,
+ 							    ring->enqueue));
+ 	next = ++(ring->enqueue);
+ 	if (TRB_TYPE_LINK_LE32(next->link.control)) {
++		wmb();
+ 		next->link.control ^= cpu_to_le32(TRB_CYCLE);
++		if (next->link.control & cpu_to_le32(LINK_TOGGLE))
++			ring->cycle_state ^= 1;
++		ring->enq_seg = ring->enq_seg->next;
+ 		ring->enqueue = ring->enq_seg->trbs;
+-		ring->cycle_state ^= 1;
+ 	}
+ }
+ 
+@@ -421,23 +485,35 @@ static void xhci_dbc_eps_exit(struct xhci_dbc *dbc)
+ static int dbc_erst_alloc(struct device *dev, struct xhci_ring *evt_ring,
+ 		    struct xhci_erst *erst, gfp_t flags)
+ {
+-	erst->entries = dma_alloc_coherent(dev, sizeof(*erst->entries),
++	struct xhci_segment *seg;
++	unsigned int num_entries = max(1U, evt_ring->num_segs);
++	unsigned int i;
++
++	erst->entries = dma_alloc_coherent(dev,
++					   num_entries * sizeof(*erst->entries),
+ 					   &erst->erst_dma_addr, flags);
+ 	if (!erst->entries)
+ 		return -ENOMEM;
+ 
+-	erst->num_entries = 1;
+-	erst->entries[0].seg_addr = cpu_to_le64(evt_ring->first_seg->dma);
+-	erst->entries[0].seg_size = cpu_to_le32(TRBS_PER_SEGMENT);
+-	erst->entries[0].rsvd = 0;
++	erst->num_entries = num_entries;
++	seg = evt_ring->first_seg;
++	for (i = 0; i < num_entries && seg; i++, seg = seg->next) {
++		erst->entries[i].seg_addr = cpu_to_le64(seg->dma);
++		erst->entries[i].seg_size = cpu_to_le32(TRBS_PER_SEGMENT);
++		erst->entries[i].rsvd = 0;
++	}
+ 	return 0;
+ }
+ 
+ static void dbc_erst_free(struct device *dev, struct xhci_erst *erst)
+ {
+-	dma_free_coherent(dev, sizeof(*erst->entries), erst->entries,
+-			  erst->erst_dma_addr);
++	if (!erst->entries)
++		return;
++
++	dma_free_coherent(dev, erst->num_entries * sizeof(*erst->entries),
++			  erst->entries, erst->erst_dma_addr);
+ 	erst->entries = NULL;
++	erst->num_entries = 0;
+ }
+ 
+ static struct xhci_container_ctx *
+@@ -462,16 +538,21 @@ dbc_alloc_ctx(struct device *dev, gfp_t flags)
+ static void xhci_dbc_ring_init(struct xhci_ring *ring)
+ {
+ 	struct xhci_segment *seg = ring->first_seg;
++	unsigned int i;
+ 
+ 	/* clear all trbs on ring in case of old ring */
+-	memset(seg->trbs, 0, TRB_SEGMENT_SIZE);
++	for (i = 0; seg && i < ring->num_segs; i++, seg = seg->next) {
++		memset(seg->trbs, 0, TRB_SEGMENT_SIZE);
+ 
+-	/* Only event ring does not use link TRB */
+-	if (ring->type != TYPE_EVENT) {
+-		union xhci_trb *trb = &seg->trbs[TRBS_PER_SEGMENT - 1];
++		/* Only event ring does not use link TRB */
++		if (ring->type != TYPE_EVENT) {
++			union xhci_trb *trb = &seg->trbs[TRBS_PER_SEGMENT - 1];
+ 
+-		trb->link.segment_ptr = cpu_to_le64(ring->first_seg->dma);
+-		trb->link.control = cpu_to_le32(LINK_TOGGLE | TRB_TYPE(TRB_LINK));
++			trb->link.segment_ptr = cpu_to_le64(seg->next->dma);
++			trb->link.control = cpu_to_le32(TRB_TYPE(TRB_LINK));
++			if (seg == ring->last_seg)
++				trb->link.control |= cpu_to_le32(LINK_TOGGLE);
++		}
+ 	}
+ 	xhci_initialize_ring_info(ring);
+ }
+@@ -496,42 +577,54 @@ static int xhci_dbc_reinit_ep_rings(struct xhci_dbc *dbc)
+ }
+ 
+ static struct xhci_ring *
+-xhci_dbc_ring_alloc(struct device *dev, enum xhci_ring_type type, gfp_t flags)
++xhci_dbc_ring_alloc(struct device *dev, enum xhci_ring_type type,
++		    unsigned int num_segs, gfp_t flags)
+ {
+ 	struct xhci_ring *ring;
+-	struct xhci_segment *seg;
++	struct xhci_segment *seg, *prev = NULL;
++	unsigned int i;
+ 	dma_addr_t dma;
+ 
++	if (!num_segs)
++		num_segs = 1;
++
+ 	ring = kzalloc_obj(*ring, flags);
+ 	if (!ring)
+ 		return NULL;
+ 
+-	ring->num_segs = 1;
++	ring->num_segs = num_segs;
+ 	ring->type = type;
++	INIT_LIST_HEAD(&ring->td_list);
+ 
+-	seg = kzalloc_obj(*seg, flags);
+-	if (!seg)
+-		goto seg_fail;
+-
+-	ring->first_seg = seg;
+-	ring->last_seg = seg;
+-	seg->next = seg;
+-
+-	seg->trbs = dma_alloc_coherent(dev, TRB_SEGMENT_SIZE, &dma, flags);
+-	if (!seg->trbs)
+-		goto dma_fail;
++	for (i = 0; i < num_segs; i++) {
++		seg = kzalloc_obj(*seg, flags);
++		if (!seg)
++			goto fail;
+ 
+-	seg->dma = dma;
++		seg->num = i;
++		seg->trbs = dma_alloc_coherent(dev, TRB_SEGMENT_SIZE, &dma, flags);
++		if (!seg->trbs) {
++			kfree(seg);
++			goto fail;
++		}
++		seg->dma = dma;
++
++		if (!ring->first_seg)
++			ring->first_seg = seg;
++		if (prev)
++			prev->next = seg;
++		prev = seg;
++		ring->last_seg = seg;
++	}
+ 
+-	INIT_LIST_HEAD(&ring->td_list);
++	if (ring->last_seg)
++		ring->last_seg->next = ring->first_seg;
+ 
+ 	xhci_dbc_ring_init(ring);
+ 
+ 	return ring;
+-dma_fail:
+-	kfree(seg);
+-seg_fail:
+-	kfree(ring);
++fail:
++	dbc_ring_free(dev, ring);
+ 	return NULL;
+ }
+ 
+@@ -540,17 +633,34 @@ static int xhci_dbc_mem_init(struct xhci_dbc *dbc, gfp_t flags)
+ 	int			ret;
+ 	dma_addr_t		deq;
+ 	struct device		*dev = dbc->dev;
++	unsigned int		erst_max;
++	unsigned int		evt_segs;
++	unsigned int		xfer_segs;
++
++	/*
++	 * Size the event ring from the DbC's own limit, DCID.DCERSTMax[20:16]
++	 * (2^n ERST entries), not the host controller's HCSPARAMS2 ERST Max:
++	 * a DbC that supports fewer segments would wrap inside segment 0
++	 * while software waits on segment 1. Clamp to 16 segments.
++	 */
++	erst_max = (readl(&dbc->regs->capability) >> 16) & 0x1fU;
++	evt_segs = 1U << min_t(unsigned int, erst_max, 4U);
++	if (evt_segs > DBC_EVT_RING_SEGS_MAX)
++		evt_segs = DBC_EVT_RING_SEGS_MAX;
++
++	xfer_segs = clamp(dbc_xfer_ring_segs, DBC_XFER_RING_SEGS_MIN,
++			  DBC_XFER_RING_SEGS_MAX);
+ 
+ 	/* Allocate various rings for events and transfers: */
+-	dbc->ring_evt = xhci_dbc_ring_alloc(dev, TYPE_EVENT, flags);
++	dbc->ring_evt = xhci_dbc_ring_alloc(dev, TYPE_EVENT, evt_segs, flags);
+ 	if (!dbc->ring_evt)
+ 		goto evt_fail;
+ 
+-	dbc->ring_in = xhci_dbc_ring_alloc(dev, TYPE_BULK, flags);
++	dbc->ring_in = xhci_dbc_ring_alloc(dev, TYPE_BULK, xfer_segs, flags);
+ 	if (!dbc->ring_in)
+ 		goto in_fail;
+ 
+-	dbc->ring_out = xhci_dbc_ring_alloc(dev, TYPE_BULK, flags);
++	dbc->ring_out = xhci_dbc_ring_alloc(dev, TYPE_BULK, xfer_segs, flags);
+ 	if (!dbc->ring_out)
+ 		goto out_fail;
+ 
+@@ -663,10 +773,21 @@ static int xhci_do_dbc_start(struct xhci_dbc *dbc)
+ 
+ static int xhci_do_dbc_stop(struct xhci_dbc *dbc)
+ {
++	int ret;
++
+ 	if (dbc->state == DS_DISABLED)
+ 		return -EINVAL;
+ 
+ 	writel(0, &dbc->regs->control);
++	ret = xhci_handshake(&dbc->regs->control,
++			     DBC_CTRL_DBC_ENABLE,
++			     0, 1000);
++	if (ret) {
++		dev_err(dbc->dev, "DbC failed to halt before DMA free (%d)\n",
++			ret);
++		return ret;
++	}
++
+ 	dbc->state = DS_DISABLED;
+ 
+ 	return 0;
+@@ -694,7 +815,7 @@ static int xhci_dbc_start(struct xhci_dbc *dbc)
+ 				msecs_to_jiffies(dbc->poll_interval));
+ }
+ 
+-static void xhci_dbc_stop(struct xhci_dbc *dbc)
++static int xhci_dbc_stop(struct xhci_dbc *dbc)
+ {
+ 	int ret;
+ 	unsigned long		flags;
+@@ -703,13 +824,13 @@ static void xhci_dbc_stop(struct xhci_dbc *dbc)
+ 
+ 	switch (dbc->state) {
+ 	case DS_DISABLED:
+-		return;
++		return 0;
+ 	case DS_CONFIGURED:
+ 		spin_lock(&dbc->lock);
+ 		xhci_dbc_flush_requests(dbc);
+ 		spin_unlock(&dbc->lock);
+ 
+-		if (dbc->driver->disconnect)
++		if (dbc->driver && dbc->driver->disconnect)
+ 			dbc->driver->disconnect(dbc);
+ 		break;
+ 	default:
+@@ -719,13 +840,23 @@ static void xhci_dbc_stop(struct xhci_dbc *dbc)
+ 	cancel_delayed_work_sync(&dbc->event_work);
+ 
+ 	spin_lock_irqsave(&dbc->lock, flags);
++	/*
++	 * Leave DCERSTSZ/DCERSTBA/DCERDP/DCCP alone once halted: writing either
++	 * 32-bit half of DCERSTBA makes the controller fetch the ERST at the
++	 * partially written address, i.e. a DMA read of IOVA 0x0 when cleared
++	 * (VT-d "DMAR: [DMA Read] ... fault addr 0x0", fault reason 0x71), the
++	 * same hazard xhci_remove_interrupter() documents for ERSTBA. A halted
++	 * DbC does no DMA, and xhci_dbc_mem_init() rewrites all four before
++	 * DBC_CTRL_DBC_ENABLE is set again.
++	 */
+ 	ret = xhci_do_dbc_stop(dbc);
+ 	spin_unlock_irqrestore(&dbc->lock, flags);
+ 	if (ret)
+-		return;
++		return ret;
+ 
+ 	xhci_dbc_mem_cleanup(dbc);
+ 	pm_runtime_put_sync(dbc->dev); /* note, was self.controller */
++	return 0;
+ }
+ 
+ static void
+@@ -865,13 +996,7 @@ static void dbc_handle_xfer_event(struct xhci_dbc *dbc, union xhci_trb *event)
+ 
+ static void inc_evt_deq(struct xhci_ring *ring)
+ {
+-	/* If on the last TRB of the segment go back to the beginning */
+-	if (ring->dequeue == &ring->deq_seg->trbs[TRBS_PER_SEGMENT - 1]) {
+-		ring->cycle_state ^= 1;
+-		ring->dequeue = ring->deq_seg->trbs;
+-		return;
+-	}
+-	ring->dequeue++;
++	dbc_inc_deq(ring);
+ }
+ 
+ static enum evtreturn xhci_dbc_do_handle_events(struct xhci_dbc *dbc)
+@@ -979,11 +1104,12 @@ static enum evtreturn xhci_dbc_do_handle_events(struct xhci_dbc *dbc)
+ 		update_erdp = true;
+ 	}
+ 
+-	/* Update event ring dequeue pointer: */
++	/* Update event ring dequeue pointer (+ DESI for multi-segment rings): */
+ 	if (update_erdp) {
+ 		deq = xhci_trb_virt_to_dma(dbc->ring_evt->deq_seg,
+ 					   dbc->ring_evt->dequeue);
+-		lo_hi_writeq(deq, &dbc->regs->erdp);
++		lo_hi_writeq(deq | (dbc->ring_evt->deq_seg->num & ERST_DESI_MASK),
++			     &dbc->regs->erdp);
+ 	}
+ 
+ 	return ret;
+@@ -1068,18 +1194,19 @@ static ssize_t dbc_store(struct device *dev,
+ {
+ 	struct xhci_hcd		*xhci;
+ 	struct xhci_dbc		*dbc;
++	int			ret = 0;
+ 
+ 	xhci = hcd_to_xhci(dev_get_drvdata(dev));
+ 	dbc = xhci->dbc;
+ 
+ 	if (sysfs_streq(buf, "enable"))
+-		xhci_dbc_start(dbc);
++		ret = xhci_dbc_start(dbc);
+ 	else if (sysfs_streq(buf, "disable"))
+-		xhci_dbc_stop(dbc);
++		ret = xhci_dbc_stop(dbc);
+ 	else
+ 		return -EINVAL;
+ 
+-	return count;
++	return ret ? ret : count;
+ }
+ 
+ static ssize_t dbc_idVendor_show(struct device *dev,
+@@ -1457,14 +1584,23 @@ err:
+ /* undo what xhci_alloc_dbc() did */
+ void xhci_dbc_remove(struct xhci_dbc *dbc)
+ {
++	int ret;
++
+ 	if (!dbc)
+ 		return;
+ 	/* stop hw, stop wq and call dbc->ops->stop() */
+-	xhci_dbc_stop(dbc);
++	ret = xhci_dbc_stop(dbc);
+ 
+ 	/* remove sysfs files */
+ 	sysfs_remove_groups(&dbc->dev->kobj, dbc_dev_groups);
+ 
++	if (ret) {
++		dev_err(dbc->dev,
++			"DbC halt failed on remove (%d); retaining state until controller reset\n",
++			ret);
++		return;
++	}
++
+ 	kfree(dbc);
+ }
+ 
+@@ -1489,6 +1625,11 @@ int xhci_create_dbc_dev(struct xhci_hcd *xhci)
+ 		return -EBUSY;
+ 
+ 	ret = xhci_dbc_tty_probe(dev, base + dbc_cap_offs, xhci);
++	if (!ret && xhci->dbc) {
++		struct xhci_dbc *dbc = xhci->dbc;
++
++		dbc->xhci = xhci;
++	}
+ 
+ 	return ret;
+ }
+diff --git a/drivers/usb/host/xhci-dbgcap.h b/drivers/usb/host/xhci-dbgcap.h
+index 20ae4e7..76201a5 100644
+--- a/drivers/usb/host/xhci-dbgcap.h
++++ b/drivers/usb/host/xhci-dbgcap.h
+@@ -113,6 +113,10 @@ struct dbc_ep {
+ #define DBC_POLL_INTERVAL_DEFAULT	64	/* milliseconds */
+ #define DBC_POLL_INTERVAL_MAX		5000	/* milliseconds */
+ #define DBC_XFER_INACTIVITY_TIMEOUT	10	/* milliseconds */
++#define DBC_XFER_RING_SEGS_MIN		1U
++#define DBC_XFER_RING_SEGS_DEFAULT	4U
++#define DBC_XFER_RING_SEGS_MAX		8U
++#define DBC_EVT_RING_SEGS_MAX		16U
+ /*
+  * Private structure for DbC hardware state:
+  */
+-- 
+2.53.0
+

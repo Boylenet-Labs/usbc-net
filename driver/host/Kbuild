@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m := usb_dbc_net.o
+ccflags-y := -Wall -Wextra -Werror -Wno-unused-parameter
