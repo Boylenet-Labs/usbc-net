@@ -1,4 +1,4 @@
-# boylenet-usbc-net
+# Boylenet USB-C Net
 
 High-throughput Linux kernel L3 networking over **USB-C / xHCI Debug Capability (`xhci_dbc`)** — replacing `/dev/ttyDBC0` and userspace `usbfs` bridges with in-kernel `net_device` drivers, v5 CRC32C-protected superframes + TSO, native XDP `DEVMAP_HASH` transit forwarding, and reproducible benchmarks.
 
