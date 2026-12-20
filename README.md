@@ -1,6 +1,6 @@
 # Boylenet USB-C Net
 
-[![CI](https://github.com/mcboyle/boylenet-usbc-net/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mcboyle/boylenet-usbc-net/actions/workflows/ci.yml)
+[![CI](https://github.com/Boylenet-Labs/usbc-net/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Boylenet-Labs/usbc-net/actions/workflows/ci.yml)
 [![License: GPL-2.0-only](https://img.shields.io/badge/License-GPL--2.0--only-blue.svg)](LICENSE)
 
 High-throughput Linux kernel L3 networking over **USB-C / xHCI Debug Capability (`xhci_dbc`)** — replacing `/dev/ttyDBC0` and userspace `usbfs` bridges with in-kernel `net_device` drivers, v5 CRC32C-protected superframes + TSO, native XDP `DEVMAP_HASH` transit forwarding, and reproducible benchmarks.
@@ -57,9 +57,9 @@ pytest -q tests/
 
 ## Related Repositories
 
-- [`mcboyle/boylenet-multipath`](https://github.com/mcboyle/boylenet-multipath) — `usbc_blest` MPTCP scheduler (`0003`), cgroup-v2 CO-RE eBPF TCP->MPTCP upgrader, and FRR OSPF+BFD topology templates.
-- [`mcboyle/boylenet-turing`](https://github.com/mcboyle/boylenet-turing) — Turing (`sm_75`) CUDA/inference kernels & evaluations.
-- [`mcboyle/boylenet-security-showcase`](https://github.com/mcboyle/boylenet-security-showcase) — Security hardening, attestation, and defensive verification tooling.
+- [`Boylenet-Labs/multipath`](https://github.com/Boylenet-Labs/multipath) — `usbc_blest` MPTCP scheduler (`0003`), cgroup-v2 CO-RE eBPF TCP->MPTCP upgrader, and FRR OSPF+BFD topology templates.
+- [`Boylenet-Labs/turing`](https://github.com/Boylenet-Labs/turing) — Turing (`sm_75`) CUDA/inference kernels & evaluations.
+- [`Boylenet-Labs/security-showcase`](https://github.com/Boylenet-Labs/security-showcase) — Security hardening, attestation, and defensive verification tooling.
 
 ## Documentation & Governance
 

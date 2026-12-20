@@ -590,7 +590,7 @@ def test_target_wire_mode_v3_default_validated_and_gated_at_probe() -> None:
 
 @pytest.mark.skipif(
     not BLEST_C.is_file(),
-    reason="mptcp_usbc_blest.c moved to companion repo mcboyle/boylenet-multipath",
+    reason="mptcp_usbc_blest.c moved to companion repo Boylenet-Labs/multipath",
 )
 def test_blest_does_not_skip_zero_window_subflows() -> None:
     src = BLEST_C.read_text(encoding="utf-8")
