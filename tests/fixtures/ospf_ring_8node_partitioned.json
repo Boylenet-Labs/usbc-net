@@ -1,0 +1,234 @@
+{
+  "schema_version": 1,
+  "snapshot_id": "synthetic-8node-partitioned",
+  "edges": [
+    {
+      "edge_id": "ring-a-b",
+      "host_a": "node-a",
+      "iface_a": "sl0",
+      "host_b": "node-b",
+      "iface_b": "sl1",
+      "link_kind": "usbc_sl",
+      "directed": false
+    },
+    {
+      "edge_id": "ring-b-c",
+      "host_a": "node-b",
+      "iface_a": "sl0",
+      "host_b": "node-c",
+      "iface_b": "sl1",
+      "link_kind": "usbc_sl",
+      "directed": false
+    },
+    {
+      "edge_id": "ring-c-d",
+      "host_a": "node-c",
+      "iface_a": "sl0",
+      "host_b": "node-d",
+      "iface_b": "sl1",
+      "link_kind": "usbc_sl",
+      "directed": false
+    },
+    {
+      "edge_id": "ring-d-e",
+      "host_a": "node-d",
+      "iface_a": "sl0",
+      "host_b": "node-e",
+      "iface_b": "sl1",
+      "link_kind": "usbc_sl",
+      "directed": false
+    },
+    {
+      "edge_id": "ring-e-f",
+      "host_a": "node-e",
+      "iface_a": "sl0",
+      "host_b": "node-f",
+      "iface_b": "sl1",
+      "link_kind": "usbc_sl",
+      "directed": false
+    },
+    {
+      "edge_id": "ring-f-g",
+      "host_a": "node-f",
+      "iface_a": "sl0",
+      "host_b": "node-g",
+      "iface_b": "sl1",
+      "link_kind": "usbc_sl",
+      "directed": false
+    },
+    {
+      "edge_id": "ring-g-h",
+      "host_a": "node-g",
+      "iface_a": "sl0",
+      "host_b": "node-h",
+      "iface_b": "sl1",
+      "link_kind": "usbc_dbc",
+      "directed": false
+    },
+    {
+      "edge_id": "ring-h-a",
+      "host_a": "node-h",
+      "iface_a": "sl0",
+      "host_b": "node-a",
+      "iface_b": "sl1",
+      "link_kind": "usbc_dbc",
+      "directed": false
+    }
+  ],
+  "hosts": [
+    {
+      "host_id": "node-a",
+      "router_id": "198.51.100.1",
+      "expected_full_neighbors": 2,
+      "observed_full_neighbors": [
+        [
+          "198.51.100.2",
+          "sl0",
+          3600.0
+        ],
+        [
+          "198.51.100.8",
+          "sl1",
+          3600.0
+        ]
+      ],
+      "mesh_service_active": true,
+      "active_interfaces": [
+        "sl0",
+        "sl1"
+      ]
+    },
+    {
+      "host_id": "node-b",
+      "router_id": "198.51.100.2",
+      "expected_full_neighbors": 2,
+      "observed_full_neighbors": [
+        [
+          "198.51.100.1",
+          "sl1",
+          3600.0
+        ]
+      ],
+      "mesh_service_active": true,
+      "active_interfaces": [
+        "sl1"
+      ]
+    },
+    {
+      "host_id": "node-c",
+      "router_id": "198.51.100.3",
+      "expected_full_neighbors": 2,
+      "observed_full_neighbors": [
+        [
+          "198.51.100.4",
+          "sl0",
+          3600.0
+        ]
+      ],
+      "mesh_service_active": true,
+      "active_interfaces": [
+        "sl0",
+        "sl1"
+      ]
+    },
+    {
+      "host_id": "node-d",
+      "router_id": "198.51.100.4",
+      "expected_full_neighbors": 2,
+      "observed_full_neighbors": [
+        [
+          "198.51.100.3",
+          "sl1",
+          3600.0
+        ],
+        [
+          "198.51.100.5",
+          "sl0",
+          3600.0
+        ]
+      ],
+      "mesh_service_active": true,
+      "active_interfaces": [
+        "sl0",
+        "sl1"
+      ]
+    },
+    {
+      "host_id": "node-e",
+      "router_id": "198.51.100.5",
+      "expected_full_neighbors": 2,
+      "observed_full_neighbors": [
+        [
+          "198.51.100.4",
+          "sl1",
+          3600.0
+        ],
+        [
+          "198.51.100.6",
+          "sl0",
+          3600.0
+        ]
+      ],
+      "mesh_service_active": true,
+      "active_interfaces": [
+        "sl0",
+        "sl1"
+      ]
+    },
+    {
+      "host_id": "node-f",
+      "router_id": "198.51.100.6",
+      "expected_full_neighbors": 2,
+      "observed_full_neighbors": [
+        [
+          "198.51.100.5",
+          "sl1",
+          3600.0
+        ]
+      ],
+      "mesh_service_active": true,
+      "active_interfaces": [
+        "sl1"
+      ]
+    },
+    {
+      "host_id": "node-g",
+      "router_id": "198.51.100.7",
+      "expected_full_neighbors": 2,
+      "observed_full_neighbors": [
+        [
+          "198.51.100.8",
+          "sl0",
+          3600.0
+        ]
+      ],
+      "mesh_service_active": true,
+      "active_interfaces": [
+        "sl0",
+        "sl1"
+      ]
+    },
+    {
+      "host_id": "node-h",
+      "router_id": "198.51.100.8",
+      "expected_full_neighbors": 2,
+      "observed_full_neighbors": [
+        [
+          "198.51.100.7",
+          "sl1",
+          3600.0
+        ],
+        [
+          "198.51.100.1",
+          "sl0",
+          3600.0
+        ]
+      ],
+      "mesh_service_active": true,
+      "active_interfaces": [
+        "sl0",
+        "sl1"
+      ]
+    }
+  ]
+}
